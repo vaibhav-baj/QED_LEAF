@@ -56,6 +56,7 @@ class Export:
     nodes: dict[int, tuple] = field(default_factory=dict)             # expr idx -> (kind, *payload) full node
     levels: dict[int, tuple] = field(default_factory=lambda: {0: ("zero",)})  # level idx -> (kind, *payload)
     decls: dict[str, Decl] = field(default_factory=dict)
+    ctors: dict[str, list[str]] = field(default_factory=dict)         # inductive name -> constructor names, in order
     errors: list[str] = field(default_factory=list)
     records: int = 0
     _hash_memo: dict = field(default_factory=dict, repr=False)
@@ -259,6 +260,40 @@ def compare_definition(challenge: Export, solution: Export, name: str, hole: boo
     return True, "definition identical to the protected specification"
 
 
+def compare_declaration(challenge: Export, solution: Export, name: str) -> tuple[bool, str]:
+    """A protected declaration that is neither a definition nor a theorem — an inductive type, a
+    constructor, a recursor, a quotient primitive or an axiom — must be restated identically: the
+    same kind, universe parameters, safety and type; a recursor also the same reduction rules; an
+    inductive type also the same constructors, in order, each restated identically."""
+    c, s = challenge.decls.get(name), solution.decls.get(name)
+    if c is None:
+        return False, f"{name} absent from the protected export"
+    if s is None:
+        return False, f"{name} absent from the candidate export"
+    if c.kind != s.kind:
+        return False, f"{name} kind {s.kind} in the candidate != {c.kind} in the protected spec"
+    if len(c.level_params) != len(s.level_params):
+        return False, f"{name} universe parameter count {len(s.level_params)} != {len(c.level_params)}"
+    if c.safety != s.safety or bool(c.unsafe) != bool(s.unsafe):
+        return False, f"{name} safety {s.safety}/{s.unsafe} != protected {c.safety}/{c.unsafe}"
+    if challenge.type_hash(name) != solution.type_hash(name):
+        return False, f"{name}: {c.kind} type does not match the protected specification"
+    if c.kind == "rec":
+        rules_c = [challenge.canon_hash(e, tuple(c.level_params)) for e in c.extra_exprs]
+        rules_s = [solution.canon_hash(e, tuple(s.level_params)) for e in s.extra_exprs]
+        if rules_c != rules_s:
+            return False, f"{name}: recursor rules differ from the protected specification"
+    if c.kind == "inductive":
+        ctors_c, ctors_s = challenge.ctors.get(name, []), solution.ctors.get(name, [])
+        if ctors_c != ctors_s:
+            return False, f"{name}: constructors {ctors_s} != protected {ctors_c}"
+        for ctor in ctors_c:
+            ok, why = compare_declaration(challenge, solution, ctor)
+            if not ok:
+                return False, why
+    return True, f"{c.kind} identical to the protected specification"
+
+
 def parse(text: str, expected_format: str | None = None) -> Export:
     exp = Export()
     lines = text.splitlines()
@@ -376,6 +411,9 @@ def parse(text: str, expected_format: str | None = None) -> Export:
                 name = _name_of(exp, t["name"])
                 exp.decls[name] = Decl(name, "inductive", t.get("type"), None, unsafe=bool(t.get("isUnsafe")),
                                        extra_exprs=[], level_params=list(t.get("levelParams", [])))
+                # the constructors of this type, in declaration order (a mutual block lists them per type)
+                exp.ctors[name] = [_name_of(exp, c) for c in t.get("ctors", [])] or \
+                    [_name_of(exp, c["name"]) for c in body.get("ctors", []) if c.get("induct") == t["name"]]
             for c in body.get("ctors", []):
                 name = _name_of(exp, c["name"])
                 exp.decls[name] = Decl(name, "ctor", c.get("type"), None, unsafe=bool(c.get("isUnsafe")),

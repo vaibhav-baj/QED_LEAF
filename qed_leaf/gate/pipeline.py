@@ -347,8 +347,15 @@ class GateRun:
                 deps = [d for d in deps if d != name and d in prot.decls]
                 rows = []
                 for d in deps:
-                    ok, why = export_mod.compare_definition(prot, cand, d, holes.get(d, False)) \
-                        if prot.decls[d].kind in ("def", "opaque") else export_mod.compare_statement(prot, cand, d, "theorem" if prot.decls[d].kind == "thm" else "definition")
+                    kind = prot.decls[d].kind
+                    if kind in ("def", "opaque"):
+                        ok, why = export_mod.compare_definition(prot, cand, d, holes.get(d, False))
+                    elif kind == "thm":
+                        ok, why = export_mod.compare_statement(prot, cand, d, "theorem")
+                    else:
+                        # an inductive type, a constructor, a recursor, a quotient primitive or an axiom the
+                        # statement depends on: restated identically, constructors included
+                        ok, why = export_mod.compare_declaration(prot, cand, d)
                     rows.append({"name": d, "ok": ok, "detail": why, "hole": holes.get(d, False)})
                 state = "accepted" if all(r["ok"] for r in rows) else "rejected"
                 self._result("definition-hole", name, state, None,

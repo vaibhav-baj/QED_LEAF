@@ -77,6 +77,44 @@ class CanonicalHashTests(unittest.TestCase):
         ok, why = export_mod.compare_statement(exp, forged, "pilot_add_zero", "theorem")
         self.assertFalse(ok); self.assertIn("statement does not match", why)
 
+    @staticmethod
+    def _inductive_export() -> export_mod.Export:
+        # structure T where (n : Nat), i.e. `T : Type` with one constructor `T.mk : Nat → T`
+        exp = export_mod.Export(format_version="3.1.0", records=1)
+        exp.names = {0: "", 1: "T", 2: "T.mk", 3: "Nat", 4: "T.other"}
+        exp.levels = {0: ("zero",), 1: ("succ", 0)}
+        exp.nodes = {0: ("sort", 1), 1: ("const", 1, []), 2: ("const", 3, []), 3: ("forallE", 2, 1)}
+        exp.decls = {"T": export_mod.Decl("T", "inductive", 0, None), "T.mk": export_mod.Decl("T.mk", "ctor", 3, None),
+                     "Nat": export_mod.Decl("Nat", "inductive", 0, None)}
+        exp.ctors = {"T": ["T.mk"], "Nat": []}
+        return exp
+
+    def test_compare_declaration_pins_an_inductive_type_and_its_constructors(self):
+        exp = self._inductive_export()
+        ok, why = export_mod.compare_declaration(exp, exp, "T")
+        self.assertTrue(ok, why); self.assertIn("inductive identical", why)
+        ok, why = export_mod.compare_declaration(exp, exp, "T.mk")
+        self.assertTrue(ok, why)
+        # a constructor whose type changed: `mk : T` instead of `mk : Nat → T`
+        forged = copy.deepcopy(exp)
+        forged.decls["T.mk"].type_idx = 1
+        forged._hash_memo = {}
+        ok, why = export_mod.compare_declaration(exp, forged, "T")
+        self.assertFalse(ok); self.assertIn("T.mk", why); self.assertIn("type does not match", why)
+        # an extra constructor
+        forged = copy.deepcopy(exp)
+        forged.decls["T.other"] = export_mod.Decl("T.other", "ctor", 1, None)
+        forged.ctors["T"] = ["T.mk", "T.other"]
+        ok, why = export_mod.compare_declaration(exp, forged, "T")
+        self.assertFalse(ok); self.assertIn("constructors", why)
+        # the type restated as a definition, or absent
+        forged = copy.deepcopy(exp)
+        forged.decls["T"] = export_mod.Decl("T", "def", 0, 2)
+        ok, why = export_mod.compare_declaration(exp, forged, "T")
+        self.assertFalse(ok); self.assertIn("kind def", why)
+        ok, why = export_mod.compare_declaration(exp, export_mod.Export(format_version="3.1.0", records=1), "T")
+        self.assertFalse(ok); self.assertIn("absent from the candidate", why)
+
     def test_type_closure_separates_statement_axioms_from_proof_axioms(self):
         sorry = export_mod.parse((FIX / "sorry.export.ndjson").read_text(encoding="utf-8"), "3.1.0")
         self.assertEqual(sorry.logical_ledger("oops"), ["sorryAx"])      # the proof is sorry
